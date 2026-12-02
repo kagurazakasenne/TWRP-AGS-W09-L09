@@ -2,10 +2,15 @@
 # Apply the LineageOS-17.1 kernel patch series (gabin8/LineageOS-17.1-HUAWEI-MediaPad-T3-10)
 # on top of clienthax/android_kernel_huawei_AGS-W09 @ b4cffd28 (android-7.x).
 set -euo pipefail
-cd "$(dirname "$0")/.."
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "${GITHUB_WORKSPACE:-$SELF_DIR}"
+echo "workdir: $(pwd)"
 K=kernel
 
 echo "===== copy binder backport into drivers/staging/android ====="
+echo "target check:"
+ls -d "$K/drivers/staging/android" || { echo "FATAL: $K/drivers/staging/android missing"; ls "$K" | head; exit 1; }
+mkdir -p "$K/drivers/staging/android/uapi"
 cp binder/binder.c binder/binder.h binder/binder_alloc.c binder/binder_alloc.h \
    binder/binder_alloc_selftest.c binder/binder_trace.h binder/Kconfig binder/Makefile \
    "$K/drivers/staging/android/"

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Compile the AGS-W09 kernel and emit kernel_blob = Image.gz + board-id-patched AGS-W09 DTB.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "${GITHUB_WORKSPACE:-$SELF_DIR}"
+echo "workdir: $(pwd)"
 ROOT=$(pwd)
 K="$ROOT/kernel"
 OUT="$ROOT/out"
