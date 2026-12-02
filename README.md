@@ -1,5 +1,193 @@
 # TWRP 3.7.0 for Huawei MediaPad T3 10 (AGS-W09 / AGS-L09)
 
+**English** | [简体中文](#简体中文)
+
+A **TWRP 3.7.0 recovery image** for the Huawei MediaPad T3 10 (Snapdragon 425 / MSM8917), together with the kernel rebuilt for it and a reproducible cloud build pipeline.
+
+Works on **both AGS-L09 (LTE) and AGS-W09 (Wi-Fi)** — same MSM8917 platform, identical partition layout.
+Tested on **AGS-L09 hardware** running the AGS-W09 LineageOS 17.1 port, i.e. already validated across models.
+
+> ⚠️ **Not** compatible with **AGS2-W09 / AGS2-L09 (MediaPad T5, Kirin)**. Flashing that will brick the device. Verify your model first.
+
+---
+
+## Download
+
+Builds are on the [**Releases**](../../releases/latest) page:
+
+| File | Description |
+|---|---|
+| `twrp-3.7.0_9-0-ags_w09.img` | Complete recovery image, flash to the `recovery` partition |
+| `kernel-3.18.97-ags-devtmpfs.Image.gz-dtb` | Standalone kernel (gzip kernel + patched DTB), for custom ramdisk assembly |
+| `ags_w09.dtb` | Device tree with the `board-id` patch applied |
+| `kernel.config` | Full kernel configuration for verification |
+
+---
+
+## Flashing
+
+**Requirements**: unlocked bootloader, working root (`su`).
+
+### Option 1 — RAM boot (try first, writes nothing)
+
+```bash
+fastboot boot twrp-3.7.0_9-0-ags_w09.img
+```
+
+### Option 2 — Flash to the recovery partition (persistent)
+
+```bash
+# 1. Back up the stock recovery first (80 MB)
+adb shell su -c "dd if=/dev/block/bootdevice/by-name/recovery of=/sdcard/recovery_stock.img bs=4096"
+
+# 2. Push and write
+adb push twrp-3.7.0_9-0-ags_w09.img /tmp/twrp.img
+adb shell su -c "dd if=/tmp/twrp.img of=/dev/block/bootdevice/by-name/recovery bs=4096 conv=fsync"
+
+# 3. Boot into it
+adb reboot recovery
+```
+
+You can also flash from within TWRP: **Install → Install Image → target partition: Recovery**.
+
+### Entering recovery
+
+| Situation | Action |
+|---|---|
+| System booted normally | `adb reboot recovery` |
+| Already inside TWRP | Reboot → Recovery |
+| Powered off | Hold **Volume Up + Power** during boot |
+
+### Restoring the stock recovery
+
+```bash
+adb shell su -c "dd if=/sdcard/recovery_stock.img of=/dev/block/bootdevice/by-name/recovery bs=4096 conv=fsync"
+```
+
+### Unbricking (black screen, `05c6:900e`)
+
+Hold Power for 20 seconds to force a power-off, then hold **Volume Down + Power** to reach fastboot and run `fastboot reboot`, or write back your backup.
+
+---
+
+## Why the kernel had to be rebuilt
+
+The stock Huawei 3.18 defconfig ships with devtmpfs disabled:
+
+```
+# CONFIG_DEVTMPFS is not set
+```
+
+Android 8.1's init tolerates this (it falls back to ueventd creating `/dev` nodes manually), but **the Android 9+ init mounts devtmpfs during first stage and panics if that fails**.
+
+TWRP 3.7.0 is built against an Android 9 init, so with the stock kernel any ramdisk transplant fails at boot — black screen, dropping into Qualcomm 900E diagnostic mode. This is exactly the wall that the widespread "swap the ramdisk" porting recipe hits on this device.
+
+This repository changes exactly one functional option: `CONFIG_DEVTMPFS=y`. Everything else matches the LineageOS 17.1 port.
+
+The DTB also needs `qcom,board-id = 0x1000b` (the QRDSKU5 reported by the engineering aboot on these units) instead of the retail value `0x1f55`, otherwise aboot never selects it. `patch_dtb.py` handles this.
+
+---
+
+## Building it yourself
+
+No local Linux environment needed — fork this repository and build in GitHub Actions.
+
+1. Fork this repository
+2. Go to **Actions** → `build-ags-w09-kernel` → **Run workflow**
+3. Wait ~25 minutes; artifacts appear on the run page:
+   - `ags-w09-kernel` — `kernel_blob` (= `Image.gz` + patched DTB)
+   - `ags-w09-diagnostics` — `kernel.config`, `ags_w09.dtb`, build logs
+
+### What the pipeline does
+
+```text
+actions/checkout
+  → install deps (gcc-multilib / libssl / bc / bison ...)
+  → fetch the aarch64-linux-android-4.9 toolchain
+  → clone clienthax/android_kernel_huawei_AGS-W09 @ b4cffd28 (android-7.x)
+  → clone clienthax/qcom_opensource_wlan_prima
+  → bash apply.sh     # 15 patches + binder backport + enable CONFIG_DEVTMPFS
+  → bash build.sh     # merge_msm8937_64_defconfig → Image.gz-dtb → patch_dtb.py
+  → upload artifacts
+```
+
+### Layout
+
+```text
+.github/workflows/build.yml   cloud build pipeline
+apply.sh                      apply patches, copy binder, edit defconfig
+build.sh                      compile the kernel and assemble kernel_blob
+patch_dtb.py                  rewrite DTB board-id, inject ramoops
+patches/                      15 kernel patches from the LineageOS 17.1 port
+binder/                       binder driver backport (required by Android 10 userspace)
+```
+
+> `apply.sh` normalises copied binder sources and the defconfig to LF. Some files in the upstream tree carry CRLF, and the Kconfig parser dies on `\r` — this step is mandatory.
+
+---
+
+## About the recovery image
+
+`twrp-3.7.0_9-0-ags_w09.img` is assembled from:
+
+- **Kernel** — this repository's build output (`kernel_blob`)
+- **Ramdisk** — taken from the Xiaomi Redmi 5A (official TWRP `3.7.0_9-0-riva`, SHA256 verified against the official manifest), then re-targeted to AGS:
+  - `/etc/twrp.fstab` and `/etc/recovery.fstab` replaced with the AGS table (38 entries); `/data` is **f2fs** (the donor device uses ext4 — leaving it would break mounting)
+  - added `modemst1/2` (EFS, holds IMEI and RF calibration), `modem`, `fsg`, `oeminfo`
+  - fixed three typos inherited from the original table: `bootdail_info`→`bootfail_info`, `modemmst1`→`modemst1`, `msasp`→`msadp`; `/sbl1` wrongly pointed at `devinfo` and was corrected
+  - removed `/product` (unformatted and unused by the system)
+  - identity corrected to `ags_w09` / `AGS-W09` / `HUAWEI` — the UI and backup paths no longer claim to be a Xiaomi phone
+
+### Known limitations
+
+- The TWRP theme is designed for 720×1280 portrait and is auto-scaled to 0.74× on this 800×1280 panel — layout is correct, text slightly smaller
+- TWRP ships no `mkfs.f2fs` / `fsck.f2fs`; do not format or repair `/data` from it. Mounting, backup and restore work fine
+- The AGS-L09 LTE modem is unusable under the W09 ROM (the ROM has no carrier config) — unrelated to this recovery
+- Disable "Prompt to install TWRP app" in Settings on first boot
+
+### Verification
+
+| Item | Result |
+|---|---|
+| Kernel banner | `3.18.97-gb4cffd28-dirty (builder@lineageos)` |
+| `CONFIG_DEVTMPFS` | `y` |
+| DTB `qcom,board-id` | `0x1000b`; `msm-id` contains `0x12f` (8917) / `0x134` (8937) |
+| TWRP version | `3.7.0_9-0` |
+| `/data` mount | f2fs, 23.4 GB, read/write OK |
+| `/sdcard` | bound to `/data/media/0` |
+| Partition discovery | 62 partitions, 38 fstab entries, no mount failures |
+| Write verification | full-partition read-back MD5 matches the source image |
+| Cold boot | boots into TWRP from the partition after reboot |
+| Daily entry | `adb reboot recovery` from Android works |
+
+---
+
+## Credits
+
+- [clienthax](https://github.com/clienthax) — AGS-W09 kernel sources and prima Wi-Fi driver
+- [gabin8](https://github.com/gabin8) — the [LineageOS 17.1 port](https://github.com/gabin8/LineageOS-17.1-HUAWEI-MediaPad-T3-10); the patch series and DTB handling come from that project
+- [Team Win Recovery Project](https://twrp.me) — TWRP itself
+- The Xiaomi Redmi 5A (`riva`) TWRP maintainers — for the same-platform ramdisk base
+
+## License
+
+- Kernel sources: **GPL-2.0** (derived from the Linux kernel and the projects above)
+- Build scripts and documentation in this repository: **GPL-2.0**
+- TWRP components retain their original licenses (GPLv3 and per-component licenses)
+
+See [LICENSE](LICENSE).
+
+---
+
+**Disclaimer**: Flashing carries risk. Always back up the `recovery` and `boot` partitions first. The author is not responsible for bricked devices or data loss.
+
+---
+---
+
+# 简体中文
+
+[English](#twrp-370-for-huawei-mediapad-t3-10-ags-w09--ags-l09) | **简体中文**
+
 华为 MediaPad T3 10（骁龙 425 / MSM8917）的 **TWRP 3.7.0 恢复镜像**，以及为此重新编译的内核与可复现的云端构建流程。
 
 **AGS-L09（LTE 版）与 AGS-W09（WiFi 版）通用** —— 同为 MSM8917 平台，分区布局一致。
@@ -20,7 +208,7 @@
 | `ags_w09.dtb` | 打过 `board-id` 补丁的设备树 |
 | `kernel.config` | 完整内核配置，可核对所有选项 |
 
-每个文件的 SHA256 见 Release 说明；内核配置与源码对应关系见下文「自行编译」。
+各文件 SHA256 见 Release 说明；内核与源码的对应关系见下文「自行编译」。
 
 ---
 
@@ -86,7 +274,7 @@ TWRP 3.7.0 使用 Android 9 基线的 init，所以在原厂内核下无论怎�
 
 本仓库的内核只做了一处功能改动：`CONFIG_DEVTMPFS=y`，其余与 LineageOS 17.1 移植版保持一致。
 
-此外 DTB 的 `qcom,board-id` 需要改为 `0x1000b`（工程版 QRD aboot 报告的 SKU5），零售版的值 `0x1f55` 不会被选中。`patch_dtb.py` 负责这件事。
+此外 DTB 的 `qcom,board-id` 需改为 `0x1000b`（工程版 QRD aboot 报告的 SKU5），零售版的值 `0x1f55` 不会被选中。`patch_dtb.py` 负责这件事。
 
 ---
 
@@ -124,7 +312,7 @@ patches/                      LineageOS 17.1 移植用的 15 个内核补丁
 binder/                       binder 驱动回移（Android 10 用户态需要）
 ```
 
-> `apply.sh` 会把 copy 进来的 binder 源码与 defconfig 统一转成 LF。上游树里部分文件带 CRLF，Kconfig 解析器遇到 `\r` 会直接崩，这一步不能省。
+> `apply.sh` 会把拷入的 binder 源码与 defconfig 统一转成 LF。上游树里部分文件带 CRLF，Kconfig 解析器遇到 `\r` 会直接崩，这一步不能省。
 
 ---
 
