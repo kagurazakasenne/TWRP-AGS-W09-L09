@@ -16,6 +16,13 @@ cp binder/binder.c binder/binder.h binder/binder_alloc.c binder/binder_alloc.h \
    "$K/drivers/staging/android/"
 cp binder/uapi/binder.h "$K/drivers/staging/android/uapi/binder.h"
 
+# Upstream tree carries CRLF in some files; Kconfig/make must see LF only.
+for f in binder.c binder.h binder_alloc.c binder_alloc.h binder_alloc_selftest.c \
+         binder_trace.h Kconfig Makefile uapi/binder.h ; do
+    sed -i 's/\r$//' "$K/drivers/staging/android/$f"
+done
+echo "CRLF stripped from copied sources"
+
 ORDER="oreo-camera-v2
 lcdkit-cabc-restore
 backend-dai-name-table
@@ -48,6 +55,7 @@ echo "===== extra: enable CONFIG_DEVTMPFS ====="
 # Android 9+ (TWRP 3.7 uses a Pie-based init) mounts devtmpfs on /dev in first stage.
 # The stock Huawei 3.18 defconfig leaves it disabled; Oreo userspace coped, Pie does not.
 DEF="$K/arch/arm64/configs/merge_msm8937_64_defconfig"
+sed -i 's/\r$//' "$DEF"
 if grep -q '^CONFIG_DEVTMPFS=y' "$DEF"; then
     echo "already enabled"
 elif grep -q '^# CONFIG_DEVTMPFS is not set' "$DEF"; then
